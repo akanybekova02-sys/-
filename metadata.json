@@ -1,0 +1,6 @@
+{
+  "name": "100 Countries Marble Race",
+  "description": "Physics-based marble race simulation with 100 country flag marbles competing through obstacles, tracks, and tournament modes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
