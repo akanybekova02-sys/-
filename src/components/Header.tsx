@@ -1,7 +1,7 @@
 import React from 'react';
 import { 
   Play, Pause, RotateCcw, Volume2, VolumeX, FastForward, 
-  Trophy, Layers, Sparkles, Dices, Wrench, Search, Star, BarChart3, Shirt 
+  Trophy, Layers, Sparkles, Dices, Wrench, Search, Star, BarChart3, Shirt, Mic 
 } from 'lucide-react';
 import { TrackConfig, GameSettings } from '../types';
 import { SKIN_CATEGORIES } from '../data/skins';

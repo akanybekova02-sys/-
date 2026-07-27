@@ -51,7 +51,7 @@ export const Leaderboard: React.FC<LeaderboardProps> = ({
   }, [rankedMarbles, searchTerm]);
 
   return (
-    <div className="w-full lg:w-80 bg-slate-900 border-l border-slate-800 flex flex-col h-full text-white select-none">
+    <div className="w-60 sm:w-72 lg:w-80 shrink-0 bg-slate-900 border-l border-slate-800 flex flex-col h-full text-white select-none">
       {/* Header */}
       <div className="p-3.5 border-b border-slate-800 bg-slate-950 flex flex-col gap-2.5">
         <div className="flex items-center justify-between">

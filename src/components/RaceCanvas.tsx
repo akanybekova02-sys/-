@@ -1,6 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import confetti from 'canvas-confetti';
 import { Marble, TrackConfig, GameSettings } from '../types';
+import { applyShockwave, applyMagnetForce, applyBoostToMarble } from '../physics/engine';
+import { playSound } from '../utils/audio';
+import { Bomb, Rocket, Magnet, Zap, Flame, Sparkles, Shield, Skull, Target } from 'lucide-react';
 
 interface RaceCanvasProps {
   marbles: Marble[];
@@ -9,6 +12,8 @@ interface RaceCanvasProps {
   onSelectMarble: (marble: Marble) => void;
   winnerMarble: Marble | null;
   onUpdateSettings?: (newSettings: Partial<GameSettings>) => void;
+  isSimulating?: boolean;
+  raceTime?: number;
 }
 
 export const RaceCanvas: React.FC<RaceCanvasProps> = ({
@@ -17,7 +22,9 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
   settings,
   onSelectMarble,
   winnerMarble,
-  onUpdateSettings
+  onUpdateSettings,
+  isSimulating = false,
+  raceTime = 0
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -25,6 +32,17 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
   const cameraXRef = useRef<number>(track.width / 2);
   const cameraYRef = useRef<number>(100);
   const confettiTriggeredRef = useRef<boolean>(false);
+
+  // Interactive Power-Up, Chaos & FX State
+  const [selectedTool, setSelectedTool] = useState<'bomb' | 'boost' | 'magnet' | 'nudge'>('bomb');
+  const [disasterAlert, setDisasterAlert] = useState<{ text: string; icon: string } | null>(null);
+
+  const explosionsRef = useRef<Array<{ x: number; y: number; radius: number; maxRadius: number; alpha: number; color: string }>>([]);
+  const sparksRef = useRef<Array<{ x: number; y: number; vx: number; vy: number; color: string; life: number; maxLife: number }>>([]);
+  const screenShakeRef = useRef<number>(0);
+  const coinsRef = useRef<Array<{ id: string; x: number; y: number; radius: number; active: boolean }>>([]);
+  const lastDisasterTimeRef = useRef<number>(0);
+
   const weatherParticlesRef = useRef<Array<{
     x: number;
     y: number;
@@ -73,6 +91,80 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
       confettiTriggeredRef.current = false;
     }
   }, [winnerMarble]);
+
+  // Spawn golden speed coins along the track
+  useEffect(() => {
+    const numCoins = settings.chaosMode ? 14 : 8;
+    const coins: Array<{ id: string; x: number; y: number; radius: number; active: boolean }> = [];
+    
+    for (let i = 0; i < numCoins; i++) {
+      const coinY = 180 + (track.height - 300) * (i / numCoins) + (Math.random() - 0.5) * 40;
+      const coinX = Math.random() * (track.width - 120) + 60;
+      coins.push({
+        id: `coin-${i}-${Date.now()}`,
+        x: coinX,
+        y: coinY,
+        radius: 12,
+        active: true
+      });
+    }
+    coinsRef.current = coins;
+  }, [track, settings.chaosMode]);
+
+  // Chaos Mode & Periodic Race Disasters
+  useEffect(() => {
+    if (!isSimulating || winnerMarble) return;
+
+    const disasterInterval = settings.chaosMode ? 8 : 16;
+    if (raceTime > 3 && raceTime - lastDisasterTimeRef.current >= disasterInterval) {
+      lastDisasterTimeRef.current = raceTime;
+
+      const eventTypes = ['meteor', 'tornado', 'coins'];
+      const chosen = eventTypes[Math.floor(Math.random() * eventTypes.length)];
+
+      if (chosen === 'meteor') {
+        setDisasterAlert({ text: '💥 МЕТЕОРИТНЫЙ УДАР ПО ТРАССЕ!', icon: '💥' });
+        // Trigger 3 random explosions on track
+        for (let k = 0; k < 3; k++) {
+          setTimeout(() => {
+            const expX = Math.random() * (track.width - 100) + 50;
+            const expY = Math.random() * (track.height - 200) + 100;
+            applyShockwave(marbles, expX, expY, 40, 200);
+            explosionsRef.current.push({
+              x: expX,
+              y: expY,
+              radius: 10,
+              maxRadius: 180,
+              alpha: 1.0,
+              color: '#f43f5e'
+            });
+            screenShakeRef.current = 12;
+            if (settings.soundEnabled) playSound.bumper();
+          }, k * 350);
+        }
+      } else if (chosen === 'tornado') {
+        setDisasterAlert({ text: '🌪️ УРАГАННЫЙ ШТОРМОВОЙ ВЕТЕР!', icon: '🌪️' });
+        // Apply wind blast to all active marbles
+        for (const m of marbles) {
+          if (!m.eliminated && !m.finished) {
+            m.vx += (Math.random() - 0.5) * 16;
+            m.vy += -14;
+            m.nitroTime = 1.8;
+          }
+        }
+        screenShakeRef.current = 10;
+        if (settings.soundEnabled) playSound.boost();
+      } else if (chosen === 'coins') {
+        setDisasterAlert({ text: '💎 ЗОЛОТОЙ ДОЖДЬ МОНЕТ!', icon: '💎' });
+        // Respawn all coins
+        coinsRef.current.forEach((c) => (c.active = true));
+        if (settings.soundEnabled) playSound.finish();
+      }
+
+      // Hide alert after 3 seconds
+      setTimeout(() => setDisasterAlert(null), 3200);
+    }
+  }, [isSimulating, raceTime, winnerMarble, marbles, track, settings.chaosMode, settings.soundEnabled]);
 
   // Main canvas render loop
   useEffect(() => {
@@ -177,11 +269,22 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
 
       ctx.save();
       if (settings.cameraMode === 'full') {
-        const fullScaleY = height / track.height;
-        ctx.scale(baseScale, fullScaleY);
+        const fitScale = Math.min(width / track.width, height / track.height) * 0.96;
+        const offsetX = (width - track.width * fitScale) / 2;
+        const offsetY = (height - track.height * fitScale) / 2;
+        ctx.translate(offsetX, offsetY);
+        ctx.scale(fitScale, fitScale);
       } else {
         ctx.scale(effectiveScale, effectiveScale);
         ctx.translate(viewW / 2 - camX, viewH / 2 - camY);
+      }
+
+      // Screen Shake Translation
+      if (screenShakeRef.current > 0) {
+        const shakeAmt = screenShakeRef.current;
+        ctx.translate((Math.random() - 0.5) * shakeAmt, (Math.random() - 0.5) * shakeAmt);
+        screenShakeRef.current *= 0.88;
+        if (screenShakeRef.current < 0.2) screenShakeRef.current = 0;
       }
 
       // Grid Lines
@@ -193,6 +296,57 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         ctx.moveTo(x, 0);
         ctx.lineTo(x, track.height);
         ctx.stroke();
+      }
+
+      // Render Golden Speed Boost Coins
+      for (const coin of coinsRef.current) {
+        if (!coin.active) continue;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(coin.x, coin.y, coin.radius, 0, Math.PI * 2);
+        ctx.fillStyle = '#f59e0b';
+        ctx.shadowColor = '#fbbf24';
+        ctx.shadowBlur = 12;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(coin.x, coin.y, coin.radius * 0.6, 0, Math.PI * 2);
+        ctx.fillStyle = '#fef08a';
+        ctx.fill();
+        ctx.shadowBlur = 0;
+
+        ctx.fillStyle = '#78350f';
+        ctx.font = 'bold 10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('⚡', coin.x, coin.y);
+        ctx.restore();
+
+        if (isSimulating) {
+          for (const m of marbles) {
+            if (!m.eliminated && !m.finished) {
+              if (Math.hypot(m.x - coin.x, m.y - coin.y) < m.radius + coin.radius) {
+                coin.active = false;
+                m.vy += 12;
+                m.nitroTime = 1.8;
+                if (settings.soundEnabled) playSound.boost();
+                for (let s = 0; s < 10; s++) {
+                  sparksRef.current.push({
+                    x: coin.x,
+                    y: coin.y,
+                    vx: (Math.random() - 0.5) * 8,
+                    vy: (Math.random() - 0.5) * 8,
+                    color: '#fbbf24',
+                    life: 25,
+                    maxLife: 25
+                  });
+                }
+                break;
+              }
+            }
+          }
+        }
       }
 
       // 2. Draw Track Side Walls
@@ -489,6 +643,69 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         }
       }
 
+      // Draw Flame Rocket Trails for Nitro Boosted Marbles
+      for (const m of marbles) {
+        if (m.eliminated) continue;
+        const speed = Math.hypot(m.vx, m.vy);
+        if ((m.nitroTime && m.nitroTime > 0) || speed > 16) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(m.x - m.vx * 0.8, m.y - m.vy * 0.8, m.radius * 0.8, 0, Math.PI * 2);
+          ctx.fillStyle = (m.nitroTime && m.nitroTime > 0) ? '#f43f5e' : '#f59e0b';
+          ctx.shadowColor = '#f43f5e';
+          ctx.shadowBlur = 15;
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // Render Explosions & Shockwaves
+      for (let i = explosionsRef.current.length - 1; i >= 0; i--) {
+        const exp = explosionsRef.current[i];
+        exp.radius += (exp.maxRadius - exp.radius) * 0.25;
+        exp.alpha *= 0.88;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(exp.x, exp.y, exp.radius, 0, Math.PI * 2);
+        ctx.strokeStyle = exp.color || '#f43f5e';
+        ctx.lineWidth = 6 * exp.alpha;
+        ctx.globalAlpha = exp.alpha;
+        ctx.shadowColor = exp.color || '#f43f5e';
+        ctx.shadowBlur = 20;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(exp.x, exp.y, Math.max(1, exp.radius * 0.4), 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.restore();
+
+        if (exp.alpha < 0.04) {
+          explosionsRef.current.splice(i, 1);
+        }
+      }
+
+      // Render Spark Particles
+      for (let i = sparksRef.current.length - 1; i >= 0; i--) {
+        const sp = sparksRef.current[i];
+        sp.x += sp.vx;
+        sp.y += sp.vy;
+        sp.life -= 1;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, Math.max(1, (sp.life / sp.maxLife) * 4 + 1), 0, Math.PI * 2);
+        ctx.fillStyle = sp.color;
+        ctx.globalAlpha = sp.life / sp.maxLife;
+        ctx.fill();
+        ctx.restore();
+
+        if (sp.life <= 0) {
+          sparksRef.current.splice(i, 1);
+        }
+      }
+
       // --- Draw Dynamic Weather Particles Overlay ---
       if (settings.weather && settings.weather !== 'clear') {
         const weather = settings.weather;
@@ -600,9 +817,11 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
     let worldY: number;
 
     if (settings.cameraMode === 'full') {
-      const fullScaleY = canvas.height / track.height;
-      worldX = clickX / baseScale;
-      worldY = clickY / fullScaleY;
+      const fitScale = Math.min(canvas.width / track.width, canvas.height / track.height) * 0.96;
+      const offsetX = (canvas.width - track.width * fitScale) / 2;
+      const offsetY = (canvas.height - track.height * fitScale) / 2;
+      worldX = (clickX - offsetX) / fitScale;
+      worldY = (clickY - offsetY) / fitScale;
     } else {
       const effectiveScale = baseScale * zoom;
       const viewW = canvas.width / effectiveScale;
@@ -617,11 +836,75 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
 
     // Find clicked marble
     const clicked = marbles.find(
-      (m) => Math.hypot(m.x - worldX, m.y - worldY) < m.radius + 12
+      (m) => Math.hypot(m.x - worldX, m.y - worldY) < m.radius + 15
     );
 
     if (clicked) {
       onSelectMarble(clicked);
+    }
+
+    // Trigger selected power-up tool effect!
+    if (selectedTool === 'bomb') {
+      applyShockwave(marbles, worldX, worldY, 48, 240);
+      explosionsRef.current.push({
+        x: worldX,
+        y: worldY,
+        radius: 8,
+        maxRadius: 200,
+        alpha: 1.0,
+        color: '#f43f5e'
+      });
+      screenShakeRef.current = 16;
+      if (settings.soundEnabled) playSound.bumper();
+
+      for (let s = 0; s < 18; s++) {
+        sparksRef.current.push({
+          x: worldX,
+          y: worldY,
+          vx: (Math.random() - 0.5) * 12,
+          vy: (Math.random() - 0.5) * 12,
+          color: Math.random() > 0.5 ? '#f43f5e' : '#fbbf24',
+          life: 30,
+          maxLife: 30
+        });
+      }
+    } else if (selectedTool === 'boost') {
+      const activeList = marbles.filter((m) => !m.eliminated && !m.finished);
+      const target = clicked || (activeList.length > 0 ? activeList.reduce((prev, curr) => {
+        const dPrev = Math.hypot(prev.x - worldX, prev.y - worldY);
+        const dCurr = Math.hypot(curr.x - worldX, curr.y - worldY);
+        return dCurr < dPrev ? curr : prev;
+      }) : null);
+
+      if (target) {
+        applyBoostToMarble(target, (Math.random() - 0.5) * 6, -22);
+        explosionsRef.current.push({
+          x: target.x,
+          y: target.y,
+          radius: 5,
+          maxRadius: 100,
+          alpha: 1.0,
+          color: '#10b981'
+        });
+        if (settings.soundEnabled) playSound.boost();
+      }
+    } else if (selectedTool === 'magnet') {
+      applyMagnetForce(marbles, worldX, worldY, 32, 280);
+      explosionsRef.current.push({
+        x: worldX,
+        y: worldY,
+        radius: 5,
+        maxRadius: 180,
+        alpha: 1.0,
+        color: '#a855f7'
+      });
+      if (settings.soundEnabled) playSound.boost();
+    } else if (selectedTool === 'nudge') {
+      if (clicked) {
+        clicked.vy -= 14;
+        clicked.vx += (Math.random() - 0.5) * 8;
+        if (settings.soundEnabled) playSound.clack(0.9);
+      }
     }
   };
 
@@ -649,6 +932,61 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         onClick={handleCanvasClick}
         className="w-full h-full object-contain cursor-pointer shadow-2xl rounded-xl border border-slate-800"
       />
+
+      {/* Dynamic Disaster / Catastrophe Banner */}
+      {disasterAlert && (
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-slate-950/95 border-2 border-rose-500 text-rose-300 px-5 py-2.5 rounded-2xl shadow-[0_0_25px_rgba(244,63,94,0.5)] flex items-center gap-3 animate-pulse z-30 font-black text-xs sm:text-sm tracking-wider">
+          <span className="text-xl">{disasterAlert.icon}</span>
+          <span>{disasterAlert.text}</span>
+        </div>
+      )}
+
+      {/* Floating Action Power-Up Toolbar (Интерактивные Способности) */}
+      <div className="absolute top-4 left-4 z-20 flex flex-col gap-1.5">
+        <div className="bg-slate-900/90 border border-slate-700/80 backdrop-blur-md p-1.5 rounded-2xl shadow-2xl flex items-center gap-1.5">
+          {[
+            { id: 'bomb', name: 'Бомба', icon: Bomb, color: 'bg-rose-600 border-rose-400 text-white', desc: 'Взрыв и волна' },
+            { id: 'boost', name: 'Нитро', icon: Rocket, color: 'bg-emerald-600 border-emerald-400 text-white', desc: 'Ракета вперед' },
+            { id: 'magnet', name: 'Магнит', icon: Magnet, color: 'bg-purple-600 border-purple-400 text-white', desc: 'Притягивание' },
+            { id: 'nudge', name: 'Толчок', icon: Zap, color: 'bg-amber-500 border-amber-300 text-slate-950', desc: 'Удар по шару' }
+          ].map((t) => {
+            const Icon = t.icon;
+            const active = selectedTool === t.id;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setSelectedTool(t.id as any)}
+                className={`px-2.5 py-1.5 rounded-xl border transition-all flex items-center gap-1.5 text-xs font-black shadow-md ${
+                  active ? `${t.color} scale-105 ring-2 ring-white/50` : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-white'
+                }`}
+                title={t.desc}
+              >
+                <Icon className="w-4 h-4" />
+                <span className="hidden sm:inline">{t.name}</span>
+              </button>
+            );
+          })}
+
+          {/* Chaos Mode Toggle Button */}
+          {onUpdateSettings && (
+            <button
+              onClick={() => onUpdateSettings({ chaosMode: !settings.chaosMode })}
+              className={`px-3 py-1.5 rounded-xl border transition-all flex items-center gap-1.5 text-xs font-black ml-1 ${
+                settings.chaosMode
+                  ? 'bg-gradient-to-r from-amber-500 via-rose-600 to-purple-600 text-white border-amber-300 shadow-lg shadow-rose-500/40 animate-pulse'
+                  : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-white'
+              }`}
+              title="Режим Хаоса: Безумная физика, взрывы и гипер-скорость!"
+            >
+              <Flame className="w-4 h-4 text-amber-300" />
+              <span>{settings.chaosMode ? '🔥 ХАОС ВКЛ' : '⚡ ХАОС'}</span>
+            </button>
+          )}
+        </div>
+        <div className="text-[10px] text-slate-400 font-bold bg-slate-900/80 px-2.5 py-1 rounded-xl border border-slate-800 self-start backdrop-blur-sm">
+          💡 Кликай по трассе для активации!
+        </div>
+      </div>
 
       {/* Floating On-Canvas Quick Controls (Zoom, Camera Mode, Slow Speed & Fullscreen) */}
       <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-slate-900/95 border border-slate-700/80 backdrop-blur-md px-4 py-2 rounded-2xl shadow-2xl flex flex-wrap items-center justify-center gap-3 z-10 text-xs">
@@ -690,37 +1028,37 @@ export const RaceCanvas: React.FC<RaceCanvasProps> = ({
         {onUpdateSettings && (
           <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
             <button
+              onClick={() => onUpdateSettings({ cameraMode: 'full', zoomLevel: 1.0 })}
+              className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold transition-all ${
+                settings.cameraMode === 'full'
+                  ? 'bg-amber-500 text-slate-950 shadow-md font-black'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+              title="Показать всю трассу в одном какадре без скролла"
+            >
+              📺 Вся трасса (Эфир)
+            </button>
+            <button
               onClick={() => onUpdateSettings({ cameraMode: 'group', focusedMarbleId: null })}
-              className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition-all ${
+              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all ${
                 settings.cameraMode === 'group'
                   ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-white'
               }`}
-              title="View all balls and winners together"
+              title="Следить за основной группой шаров"
             >
-              All Balls 🌐
+              🌐 Все шары
             </button>
             <button
               onClick={() => onUpdateSettings({ cameraMode: 'leader' })}
-              className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition-all ${
+              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all ${
                 settings.cameraMode === 'leader'
                   ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-white'
               }`}
-              title="Follow lead #1 ball"
+              title="Следить за лидером #1"
             >
-              Leader 🥇
-            </button>
-            <button
-              onClick={() => onUpdateSettings({ cameraMode: 'full', zoomLevel: 1.0 })}
-              className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition-all ${
-                settings.cameraMode === 'full'
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-              title="Full track overview"
-            >
-              Overview 🗺️
+              🥇 Лидер
             </button>
           </div>
         )}

@@ -50,6 +50,60 @@ export function preloadImages(countries: Array<import('../types').Country>): Pro
   return Promise.all(promises).then(() => undefined);
 }
 
+// Interactive Power-Up & Shockwave Physics Functions
+export function applyShockwave(
+  marbles: Marble[],
+  x: number,
+  y: number,
+  force: number = 35,
+  radius: number = 180
+): void {
+  for (const m of marbles) {
+    if (m.eliminated) continue;
+    const dx = m.x - x;
+    const dy = m.y - y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+
+    if (dist < radius && dist > 0) {
+      const nx = dx / dist;
+      const ny = dy / dist;
+      const factor = (1 - dist / radius) * force;
+      m.vx += nx * factor;
+      m.vy += ny * factor;
+      m.nitroTime = 1.2; // Trigger fire speed trail
+    }
+  }
+}
+
+export function applyMagnetForce(
+  marbles: Marble[],
+  x: number,
+  y: number,
+  force: number = 20,
+  radius: number = 220
+): void {
+  for (const m of marbles) {
+    if (m.eliminated || m.finished) continue;
+    const dx = x - m.x;
+    const dy = y - m.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+
+    if (dist < radius && dist > 0) {
+      const nx = dx / dist;
+      const ny = dy / dist;
+      const factor = (1 - dist / radius) * force;
+      m.vx += nx * factor;
+      m.vy += ny * factor;
+    }
+  }
+}
+
+export function applyBoostToMarble(m: Marble, boostX: number = 0, boostY: number = -18): void {
+  m.vx += boostX;
+  m.vy += boostY;
+  m.nitroTime = 2.0;
+}
+
 export function initializeMarbles(
   countries: Array<import('../types').Country>,
   track: TrackConfig,
@@ -162,27 +216,52 @@ export function updatePhysics(
       const m = marbles[i];
       if (m.finished || m.eliminated) continue;
 
-      // Apply Gravity
-      m.vy += track.gravity * subDt * 60;
+      // Apply Gravity (Increased base gravity for fast thrilling downhill action)
+      const effectiveGravity = Math.max(track.gravity, 0.45);
+      m.vy += effectiveGravity * subDt * 80;
+
+      // Anti-Stuck & Auto-Unstick Logic: ensure no marble gets trapped or stuck high up on the track
+      const currentSpeed = Math.sqrt(m.vx * m.vx + m.vy * m.vy);
+      if (currentSpeed < 1.5 && !track.isElimination) {
+        // Downward gravity nudge
+        m.vy += 0.9;
+        m.vx += (Math.random() - 0.5) * 2.2;
+      }
+      if (currentSpeed < 0.6) {
+        // Active unstick impulse for jammed marbles
+        m.vy += 2.2;
+        m.vx += (Math.random() - 0.5) * 4.0;
+      }
 
       // Apply Air Resistance / Friction (Modified by weather conditions)
       let effectiveFriction = track.friction;
       if (weather === 'rain') {
-        effectiveFriction = Math.min(0.994, track.friction + 0.006); // Slippery track hydroplaning
-        m.vx += (Math.random() - 0.5) * 0.12;
+        effectiveFriction = Math.min(0.996, track.friction + 0.008); // Slippery track hydroplaning
+        m.vx += (Math.random() - 0.5) * 0.15;
       } else if (weather === 'snow') {
-        effectiveFriction = Math.max(0.965, track.friction - 0.015); // Slush resistance and drag
-        m.vx += (Math.random() - 0.5) * 0.08;
+        effectiveFriction = Math.max(0.970, track.friction - 0.010); // Slush resistance and drag
+        m.vx += (Math.random() - 0.5) * 0.10;
       } else if (weather === 'storm') {
-        effectiveFriction = Math.min(0.995, track.friction + 0.007); // Very slippery + strong wind gusts
-        m.vx += (Math.random() - 0.42) * 0.35; // Storm wind push!
+        effectiveFriction = Math.min(0.997, track.friction + 0.009); // Very slippery + strong wind gusts
+        m.vx += (Math.random() - 0.42) * 0.45; // Storm wind push!
       }
 
       m.vx *= Math.pow(effectiveFriction, subDt * 60);
       m.vy *= Math.pow(effectiveFriction, subDt * 60);
 
-      // Terminal velocity cap
-      const maxSpeed = 22;
+      // Handle Nitro Boost & Shield timers
+      if (m.nitroTime && m.nitroTime > 0) {
+        m.nitroTime -= subDt;
+        m.vy += 1.2; // extra downward acceleration
+        if (m.nitroTime <= 0) m.nitroTime = 0;
+      }
+      if (m.shieldTime && m.shieldTime > 0) {
+        m.shieldTime -= subDt;
+        if (m.shieldTime <= 0) m.shieldTime = 0;
+      }
+
+      // Higher Terminal velocity cap for thrilling fast-paced races
+      const maxSpeed = (m.nitroTime && m.nitroTime > 0) ? 38 : 28;
       const speed = Math.sqrt(m.vx * m.vx + m.vy * m.vy);
       if (speed > maxSpeed) {
         m.vx = (m.vx / speed) * maxSpeed;

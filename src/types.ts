@@ -28,6 +28,8 @@ export interface Marble {
   color: string;
   imageLoaded?: boolean;
   imageObj?: HTMLImageElement;
+  nitroTime?: number;
+  shieldTime?: number;
 }
 
 export type ObstacleType = 
@@ -130,6 +132,8 @@ export interface AllTimeStats {
 export interface GameSettings {
   simSpeed: number; // 0.1, 0.25, 0.5, 1, 2, 5
   soundEnabled: boolean;
+  voiceCommentaryEnabled?: boolean;
+  textCommentaryEnabled?: boolean;
   cameraMode: CameraMode;
   zoomLevel: number; // 1.0 (Normal), 1.8 (Zoom), 2.5 (Macro Close-up), 4.0 (Extreme Zoom)
   weather: WeatherType;
@@ -138,6 +142,8 @@ export interface GameSettings {
   favoriteCountryCode: string | null;
   showLabels: boolean;
   showTrails: boolean;
+  chaosMode?: boolean;
+  activeTool?: 'boost' | 'bomb' | 'magnet' | 'nudge' | null;
 }
 
 export interface PredictionBet {

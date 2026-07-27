@@ -418,9 +418,9 @@ export default function App() {
       {/* Main View Area */}
       <main className="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
         {activeTab === 'race' && (
-          <div className="flex-1 flex flex-col lg:flex-row w-full h-[calc(100vh-110px)] overflow-hidden">
+          <div className="flex-1 flex flex-row w-full h-[calc(100vh-110px)] overflow-hidden">
             {/* Canvas Viewport */}
-            <div className="flex-1 relative h-full">
+            <div className="flex-1 relative h-full min-w-0">
               <RaceCanvas
                 marbles={marbles}
                 track={currentTrack}
@@ -428,10 +428,12 @@ export default function App() {
                 onSelectMarble={handleSelectMarble}
                 winnerMarble={winnerMarble}
                 onUpdateSettings={handleUpdateSettings}
+                isSimulating={isSimulating}
+                raceTime={raceTime}
               />
             </div>
 
-            {/* Live Leaderboard Sidebar */}
+            {/* Live Leaderboard Sidebar (Правая сторона) */}
             <Leaderboard
               marbles={marbles}
               track={currentTrack}
